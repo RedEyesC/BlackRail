@@ -6,6 +6,7 @@ using System.Linq;
 using GameEditor.Utility;
 using TrackEditor;
 using UnityEditor;
+using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 
 namespace GameFramework.Action
@@ -13,10 +14,19 @@ namespace GameFramework.Action
     [TrackEditor.CustomPreview(typeof(ActionAttackEventClip))]
     public class ActionAttackEventClipPreview : PreviewBase<ActionAttackEventClip>
     {
+        private const int CapsuleType = 1;
+        private const int SphereType = 2;
         private static readonly Color PreviewColor = new Color(1f, 0.45f, 0.15f);
 
+        private readonly CapsuleBoundsHandle capsuleHandle = new CapsuleBoundsHandle
+        {
+            heightAxis = CapsuleBoundsHandle.HeightAxis.X,
+            handleColor = Color.clear,
+        };
+        private readonly SphereBoundsHandle sphereHandle = new SphereBoundsHandle { handleColor = Color.clear };
+
         private Collider previewCollider;
-        private bool attemptedCreation;
+        private bool attemptedPreview;
 
         public override void SetTarget(DirectableAsset target)
         {
@@ -32,10 +42,10 @@ namespace GameFramework.Action
                 return;
             }
 
-            if (!attemptedCreation)
+            if (!attemptedPreview)
             {
-                attemptedCreation = true;
-                CreatePreview(Context.Target);
+                attemptedPreview = true;
+                PreparePreview(Context.Target);
             }
 
             if (previewCollider != null)
@@ -48,7 +58,7 @@ namespace GameFramework.Action
 
         public override void Reverse() => ClearPreview();
 
-        private void CreatePreview(GameObject target)
+        private void PreparePreview(GameObject target)
         {
             var attackId = clip.GetParameter(0);
             if (!AttackPreviewConfig.TryGet(attackId, out var config))
@@ -64,24 +74,31 @@ namespace GameFramework.Action
                 return;
             }
 
-            var hitbox = new GameObject($"Attack Preview {attackId}") { hideFlags = HideFlags.HideAndDontSave };
+            if (config.HitType != CapsuleType && config.HitType != SphereType)
+            {
+                return;
+            }
+
+            var hitbox = new GameObject($"Attack Hitbox ({attackId})");
             hitbox.transform.SetParent(mount, false);
             hitbox.transform.localPosition = config.Offset;
-            if (config.IsCapsule)
+            hitbox.hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild;
+
+            var radius = Mathf.Max(0f, config.Radius);
+            if (config.HitType == CapsuleType)
             {
                 var capsule = hitbox.AddComponent<CapsuleCollider>();
                 capsule.direction = 0;
-                capsule.radius = config.Radius;
-                capsule.height = Mathf.Max(config.Height, config.Radius * 2f);
+                capsule.radius = radius;
+                capsule.height = Mathf.Max(config.Height, radius * 2f);
                 previewCollider = capsule;
             }
             else
             {
                 var sphere = hitbox.AddComponent<SphereCollider>();
-                sphere.radius = config.Radius;
+                sphere.radius = radius;
                 previewCollider = sphere;
             }
-
             previewCollider.isTrigger = true;
             SceneView.duringSceneGui += DrawPreview;
         }
@@ -93,79 +110,82 @@ namespace GameFramework.Action
 
         private void ClearPreview()
         {
-            attemptedCreation = false;
+            attemptedPreview = false;
             SceneView.duringSceneGui -= DrawPreview;
-            var collider = previewCollider;
-            previewCollider = null;
-            if (collider != null)
+            if (previewCollider != null)
             {
-                UnityEngine.Object.DestroyImmediate(collider.gameObject);
+                UnityEngine.Object.DestroyImmediate(previewCollider.gameObject);
                 SceneView.RepaintAll();
             }
+            previewCollider = null;
         }
 
         private void DrawPreview(SceneView sceneView)
         {
-            if (previewCollider == null || UnityEngine.Event.current.type != EventType.Repaint)
+            if (previewCollider == null)
             {
                 return;
             }
 
-            var shape = previewCollider.transform;
-            var scale = shape.lossyScale;
-            var center = shape.position;
-            using (new Handles.DrawingScope(PreviewColor, Matrix4x4.identity))
+            var hitbox = previewCollider.gameObject;
+            var shape = hitbox.transform;
+            var localCenter = previewCollider is CapsuleCollider capsuleCollider
+                ? capsuleCollider.center
+                : ((SphereCollider)previewCollider).center;
+            var center = shape.TransformPoint(localCenter);
+            var matrix = Matrix4x4.TRS(center, shape.rotation, Vector3.one);
+            using (new Handles.DrawingScope(PreviewColor, matrix))
             {
-                if (previewCollider is CapsuleCollider capsule)
+                if (Selection.activeGameObject != hitbox)
                 {
-                    var radius = capsule.radius * Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z));
-                    var halfLine = Mathf.Max(0, capsule.height * Mathf.Abs(scale.x) * 0.5f - radius);
-                    var axis = shape.right;
-                    var start = center - axis * halfLine;
-                    var end = center + axis * halfLine;
-                    Handles.DrawWireDisc(start, axis, radius);
-                    Handles.DrawWireDisc(end, axis, radius);
-                    DrawCapsuleSection(start, end, axis, shape.up, radius);
-                    DrawCapsuleSection(start, end, axis, shape.forward, radius);
+                    var size = HandleUtility.GetHandleSize(Vector3.zero) * 0.06f;
+                    if (Handles.Button(Vector3.zero, Quaternion.identity, size, size * 1.5f, Handles.DotHandleCap))
+                    {
+                        Selection.activeGameObject = hitbox;
+                    }
                 }
-                else if (previewCollider is SphereCollider sphere)
+
+                if (UnityEngine.Event.current.type != EventType.Repaint)
                 {
-                    var radius = sphere.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-                    Handles.DrawWireDisc(center, shape.right, radius);
-                    Handles.DrawWireDisc(center, shape.up, radius);
-                    Handles.DrawWireDisc(center, shape.forward, radius);
+                    return;
+                }
+
+                var scale = shape.lossyScale;
+                switch (previewCollider)
+                {
+                    case CapsuleCollider capsule:
+                        var axis = capsule.direction;
+                        var radialScale = Mathf.Max(Mathf.Abs(scale[(axis + 1) % 3]), Mathf.Abs(scale[(axis + 2) % 3]));
+                        capsuleHandle.heightAxis = (CapsuleBoundsHandle.HeightAxis)axis;
+                        capsuleHandle.radius = capsule.radius * radialScale;
+                        capsuleHandle.height = capsule.height * Mathf.Abs(scale[axis]);
+                        capsuleHandle.DrawHandle();
+                        break;
+                    case SphereCollider sphere:
+                        var sphereScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                        sphereHandle.radius = sphere.radius * sphereScale;
+                        sphereHandle.DrawHandle();
+                        break;
                 }
             }
         }
 
-        private static void DrawCapsuleSection(Vector3 start, Vector3 end, Vector3 axis, Vector3 side, float radius)
-        {
-            var normal = Vector3.Cross(side, axis);
-            var edge = side * radius;
-            Handles.DrawWireArc(end, normal, side, 180f, radius);
-            Handles.DrawWireArc(start, -normal, side, 180f, radius);
-            Handles.DrawLine(start + edge, end + edge);
-            Handles.DrawLine(start - edge, end - edge);
-        }
-
         private readonly struct AttackPreviewConfig
         {
-            private const int CapsuleType = 1;
-            private const int SphereType = 2;
             private const float CentimetersToMeters = 0.01f;
             private static Dictionary<int, AttackPreviewConfig> configs = new Dictionary<int, AttackPreviewConfig>();
             private static DateTime lastWriteTime;
             private static string cachedSheetName;
 
-            internal readonly bool IsCapsule;
+            internal readonly int HitType;
             internal readonly string Mount;
             internal readonly float Radius;
             internal readonly float Height;
             internal readonly Vector3 Offset;
 
-            private AttackPreviewConfig(bool isCapsule, string mount, float radius, float height, Vector3 offset)
+            private AttackPreviewConfig(int hitType, string mount, float radius, float height, Vector3 offset)
             {
-                IsCapsule = isCapsule;
+                HitType = hitType;
                 Mount = mount;
                 Radius = radius;
                 Height = height;
@@ -210,7 +230,7 @@ namespace GameFramework.Action
                     var height = 0f;
                     if (
                         !int.TryParse(Value("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
-                        || !int.TryParse(Value("hitType"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var type)
+                        || !int.TryParse(Value("hitType"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var hitType)
                         || !TryReadNumber(Value("radius"), out var radius)
                         || !TryReadOffset(Value("posOffset"), out var offset)
                         || !TryReadNumber(Value("height"), out height)
@@ -219,7 +239,7 @@ namespace GameFramework.Action
                         continue;
                     }
 
-                    result[id] = new AttackPreviewConfig(type == CapsuleType, Value("poly"), radius, height, offset);
+                    result[id] = new AttackPreviewConfig(hitType, Value("poly"), radius, height, offset);
                 }
                 return result;
             }
