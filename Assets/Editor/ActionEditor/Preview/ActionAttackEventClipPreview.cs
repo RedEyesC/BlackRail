@@ -228,10 +228,10 @@ namespace GameFramework.Action
                         columns.TryGetValue(field, out var column) && column < row.Length ? row[column].Trim() : string.Empty;
 
                     if (
-                        !int.TryParse(Value("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
-                        || !int.TryParse(Value("hitType"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var hitType)
-                        || !int.TryParse(Value("radius"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var radius)
-                        || !int.TryParse(Value("height"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var height)
+                        !TryReadInteger(Value("id"), out var id)
+                        || !TryReadInteger(Value("hitType"), out var hitType)
+                        || !TryReadInteger(Value("radius"), out var radius)
+                        || !TryReadInteger(Value("height"), out var height)
                         || !TryReadOffset(Value("posOffset"), out var offset)
                     )
                     {
@@ -245,10 +245,8 @@ namespace GameFramework.Action
                 return result;
             }
 
-            private static bool TryReadNumber(string value, out float number) =>
-                float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
-                && !float.IsNaN(number)
-                && !float.IsInfinity(number);
+            private static bool TryReadInteger(string value, out int number) =>
+                int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
 
             private static bool TryReadOffset(string value, out Vector3 offset)
             {
@@ -261,9 +259,9 @@ namespace GameFramework.Action
                 var parts = value.Trim('[', ']').Split(new[] { ',' });
                 if (
                     parts.Length != 3
-                    || !TryReadNumber(parts[0], out var offsetX)
-                    || !TryReadNumber(parts[1], out var offsetY)
-                    || !TryReadNumber(parts[2], out var offsetZ)
+                    || !TryReadInteger(parts[0], out var offsetX)
+                    || !TryReadInteger(parts[1], out var offsetY)
+                    || !TryReadInteger(parts[2], out var offsetZ)
                 )
                 {
                     return false;
