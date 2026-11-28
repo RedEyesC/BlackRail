@@ -8,14 +8,13 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-
 namespace GameEditor.AssetsCheckEditor
 {
     public enum PerformanceType
     {
         Model,
         Scene,
-        Effect
+        Effect,
     }
 
     public class CostInfo
@@ -30,10 +29,7 @@ namespace GameEditor.AssetsCheckEditor
         public int triangleCount = 0;
         public int textureSize = 0;
 
-        public CostInfo()
-        {
-
-        }
+        public CostInfo() { }
 
         public CostInfo(string path)
         {
@@ -41,17 +37,12 @@ namespace GameEditor.AssetsCheckEditor
         }
     }
 
-
     public class AssetsCheckCtrl
     {
-
         public static void ExportData(DefaultAsset folder, PerformanceType type, string exportPath)
         {
-
-
             //遍历文件夹下所有的prefab
             string folderPath = AssetDatabase.GetAssetPath(folder);
-
 
             if (folderPath == "")
             {
@@ -59,17 +50,13 @@ namespace GameEditor.AssetsCheckEditor
                 return;
             }
 
-
             if (type == PerformanceType.Model)
             {
-
                 string[] guids = AssetDatabase.FindAssets("t:Prefab", new string[] { folderPath });
                 ExportDataSceneAndModel(guids, type, exportPath, folderPath);
-
             }
             else if (type == PerformanceType.Scene)
             {
-
                 List<string> allScenePaths = new List<string>();
                 string[] guids = AssetDatabase.FindAssets("t:scene", new string[] { folderPath });
 
@@ -97,20 +84,17 @@ namespace GameEditor.AssetsCheckEditor
 
             foreach (var guid in guids)
             {
-
                 string assetPath = AssetDatabase.GUIDToAssetPath(guid);
                 //mesh
                 var meshes = GetAllMeshes(assetPath);
                 //贴图
                 var textures = GetAllTextures(assetPath);
 
-
                 assetMesh.Add(assetPath, meshes);
                 assetTexture.Add(assetPath, textures);
 
                 depHash.UnionWith(meshes);
                 depHash.UnionWith(textures);
-
             }
 
             var depPaths = depHash.ToList();
@@ -135,7 +119,6 @@ namespace GameEditor.AssetsCheckEditor
                     CostInfo.triangleCount += mesh.triangles.Length / 3;
                 }
 
-
                 foreach (string texturePath in textures)
                 {
                     var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
@@ -153,35 +136,32 @@ namespace GameEditor.AssetsCheckEditor
             }
 
             //导出xml
-            XmlEditor.XmlDataWriter.SaveListToXml(costInfoList, exportPath + "/" + folderPath.Replace("/", "_") + "_OutFile.xml");
-
+            Utility.XmlDataWriter.SaveListToXml(costInfoList, exportPath + "/" + folderPath.Replace("/", "_") + "_OutFile.xml");
         }
-
 
         public static float GetTextureRuntimeMemory(string texturePath)
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
             return GetTextureRuntimeMemory(texture);
-
         }
-
 
         public static float GetTextureRuntimeMemory(Texture texture)
         {
             var textureUtilType = typeof(TextureImporter).Assembly.GetType("UnityEditor.TextureUtil");
-            var getStorageMemorySizeLongMethod = textureUtilType.GetMethod("GetStorageMemorySizeLong", BindingFlags.Static | BindingFlags.Public);
+            var getStorageMemorySizeLongMethod = textureUtilType.GetMethod(
+                "GetStorageMemorySizeLong",
+                BindingFlags.Static | BindingFlags.Public
+            );
             var storeSizeLong = (long)getStorageMemorySizeLongMethod.Invoke(null, new object[] { texture });
             var storeSize = storeSizeLong * 1.0f;
             storeSize /= 1024f * 1024f;
             return storeSize;
         }
 
-
         public static float GetMeshRuntimeMemory(string meshPath)
         {
             var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
             return GetMeshRuntimeMemory(mesh);
-
         }
 
         public static float GetMeshRuntimeMemory(Mesh mesh)
@@ -218,15 +198,18 @@ namespace GameEditor.AssetsCheckEditor
             return GetAllMeshes(new List<string> { assetPath });
         }
 
-
         public static List<string> GetAllMeshes(List<string> assetPaths)
         {
             //要求是依赖mesh这个类型的资源，假如是通过fbx引用的mesh在这里是无法统计到的，正常设计的时候在res资源里不应该直接引用fbx
-            var meshes = GetCloneableDependencies(assetPaths, (path, type) =>
-            {
-                if (type == typeof(Mesh)) return true;
-                return false;
-            });
+            var meshes = GetCloneableDependencies(
+                assetPaths,
+                (path, type) =>
+                {
+                    if (type == typeof(Mesh))
+                        return true;
+                    return false;
+                }
+            );
 
             return meshes;
         }
@@ -236,18 +219,20 @@ namespace GameEditor.AssetsCheckEditor
             return GetAllTextures(new List<string> { assetPath });
         }
 
-
         public static List<string> GetAllTextures(List<string> assetPaths)
         {
-            var textures = GetCloneableDependencies(assetPaths, (path, type) =>
-            {
-                if (type == typeof(Texture) || type == typeof(Texture2D)) return true;
-                return false;
-            });
+            var textures = GetCloneableDependencies(
+                assetPaths,
+                (path, type) =>
+                {
+                    if (type == typeof(Texture) || type == typeof(Texture2D))
+                        return true;
+                    return false;
+                }
+            );
 
             return textures;
         }
-
 
         public static List<string> GetCloneableDependencies(List<string> assetPaths, Func<string, System.Type, bool> filterFunc = null)
         {
@@ -263,19 +248,20 @@ namespace GameEditor.AssetsCheckEditor
             foreach (var dependency in allDependencies)
             {
                 var mainAssetTypeAtPath = AssetDatabase.GetMainAssetTypeAtPath(dependency);
-                if (mainAssetTypeAtPath == null) continue;
-                if (assetPathSet.Contains(dependency)) continue;
-                if (filterFunc != null && !filterFunc(dependency, mainAssetTypeAtPath)) continue;
+                if (mainAssetTypeAtPath == null)
+                    continue;
+                if (assetPathSet.Contains(dependency))
+                    continue;
+                if (filterFunc != null && !filterFunc(dependency, mainAssetTypeAtPath))
+                    continue;
                 dependencies.Add(dependency);
             }
 
             return dependencies;
         }
 
-
         public static Dictionary<string, float> CalculateStoreSize(List<string> objPaths)
         {
-
             int assetCount = objPaths.Count;
             int assetIndex = 0;
 
@@ -301,9 +287,9 @@ namespace GameEditor.AssetsCheckEditor
             Directory.CreateDirectory(assetBundleDirectory);
 
             BuildAssetBundleOptions buildAssetBundleOptions =
-                BuildAssetBundleOptions.ChunkBasedCompression |
-                BuildAssetBundleOptions.DisableLoadAssetByFileName |
-                BuildAssetBundleOptions.DisableLoadAssetByFileNameWithExtension;
+                BuildAssetBundleOptions.ChunkBasedCompression
+                | BuildAssetBundleOptions.DisableLoadAssetByFileName
+                | BuildAssetBundleOptions.DisableLoadAssetByFileNameWithExtension;
             BuildPipeline.BuildAssetBundles(assetBundleDirectory, builds, buildAssetBundleOptions, BuildTarget.StandaloneWindows64);
 
             var StoreSizeMap = new Dictionary<string, float>();

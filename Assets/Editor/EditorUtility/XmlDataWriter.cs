@@ -2,7 +2,7 @@
 using System.IO;
 using System.Xml.Serialization;
 
-namespace GameEditor.XmlEditor
+namespace GameEditor.Utility
 {
     public class XmlDataWriter
     {

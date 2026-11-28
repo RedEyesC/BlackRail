@@ -159,17 +159,11 @@ namespace TrackEditor
             //    SaveCurrentAsset();
             //}
 
-            if (
-                GUILayout.Button(
-                    new GUIContent(Styles.settingsIcon, Lan.OpenPreferencesTips),
-                    EditorStyles.toolbarButton,
-                    GUILayout.Width(26)
-                )
-            )
+            var preferences = new GUIContent(Styles.settingsIcon, Lan.OpenPreferencesTips);
+            var preferencesRect = GUILayoutUtility.GetRect(preferences, EditorStyles.toolbarButton, GUILayout.Width(26));
+            if (GUI.Button(preferencesRect, preferences, EditorStyles.toolbarButton))
             {
-                PreferencesWindow.Show(
-                    new Rect(view.ScreenWidth - 5 - 400, Styles.TOOLBAR_HEIGHT + 5, 400, view.ScreenHeight - Styles.TOOLBAR_HEIGHT - 50)
-                );
+                PreferencesWindow.Show(preferencesRect);
             }
         }
     }

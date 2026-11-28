@@ -1,70 +1,54 @@
-﻿using System.Linq;
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEngine;
 
 namespace TrackEditor
 {
-    public class PreferencesWindow : PopupWindowContent
+    public static class PreferencesWindow
     {
-        private static Rect myRect;
-        private bool firstPass = true;
-
+        private static readonly (string Label, float Seconds, int FrameRate)[] TimeStepOptions =
+        {
+            ("0.1 秒", 0.1f, 0),
+            ("0.01 秒", 0.01f, 0),
+            ("0.001 秒", 0.001f, 0),
+            ("30 帧", 0f, 30),
+            ("60 帧", 0f, 60),
+        };
         public static void Show(Rect rect)
         {
-            myRect = rect;
-            PopupWindow.Show(new Rect(rect.x, rect.y, 0, 0), new PreferencesWindow());
-        }
-
-        public override Vector2 GetWindowSize()
-        {
-            return new Vector2(myRect.width, myRect.height);
-        }
-
-        public override void OnGUI(Rect rect)
-        {
-            GUILayout.BeginVertical("box");
-
-            GUILayout.BeginVertical("box");
-            Prefs.timeStepMode = (Prefs.TimeStepMode)EditorGUILayout.EnumPopup(Lan.PreferencesTimeStepMode, Prefs.timeStepMode);
-            if (Prefs.timeStepMode == Prefs.TimeStepMode.Seconds)
+            var menu = new GenericMenu();
+            foreach (var step in TimeStepOptions)
             {
-                var snapIntervals = Prefs.snapIntervals.ToList();
-                if (!snapIntervals.Contains(Prefs.snapInterval))
-                {
-                    snapIntervals.Add(Prefs.snapInterval);
-                    snapIntervals.Sort();
-                }
+                var selected = step.FrameRate > 0
+                    ? Prefs.DisplayFrames && Prefs.frameRate == step.FrameRate
+                    : !Prefs.DisplayFrames && TimelineTime.AreEqual(Prefs.snapInterval, step.Seconds);
+                menu.AddItem(new GUIContent(step.Label), selected, () => SelectTimeStep(step.Seconds, step.FrameRate));
+            }
 
-                Prefs.snapInterval = EditorTools.CleanPopup<float>(
-                    Lan.PreferencesSnapInterval,
-                    Prefs.snapInterval,
-                    snapIntervals
-                );
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(
+                new GUIContent(Lan.PreferencesMagnetSnapping, Lan.PreferencesMagnetSnappingTips),
+                Prefs.magnetSnapping,
+                () => Prefs.magnetSnapping = !Prefs.magnetSnapping
+            );
+            menu.AddItem(
+                new GUIContent(Lan.PreferencesScrollWheelZooms, Lan.PreferencesScrollWheelZoomsTips),
+                Prefs.scrollWheelZooms,
+                () => Prefs.scrollWheelZooms = !Prefs.scrollWheelZooms
+            );
+            menu.DropDown(rect);
+        }
+
+        private static void SelectTimeStep(float seconds, int frameRate)
+        {
+            if (frameRate > 0)
+            {
+                Prefs.frameRate = frameRate;
+                Prefs.timeStepMode = Prefs.TimeStepMode.Frames;
             }
             else
             {
-                Prefs.frameRate = EditorTools.CleanPopup<int>(Lan.PreferencesFrameRate, Prefs.frameRate, Prefs.frameRates.ToList());
-            }
-
-            GUILayout.EndVertical();
-
-            GUILayout.BeginVertical("box");
-            Prefs.magnetSnapping = EditorGUILayout.Toggle(
-                new GUIContent(Lan.PreferencesMagnetSnapping, Lan.PreferencesMagnetSnappingTips),
-                Prefs.magnetSnapping
-            );
-            Prefs.scrollWheelZooms = EditorGUILayout.Toggle(
-                new GUIContent(Lan.PreferencesScrollWheelZooms, Lan.PreferencesScrollWheelZoomsTips),
-                Prefs.scrollWheelZooms
-            );
-            GUILayout.EndVertical();
-
-            GUILayout.EndVertical();
-
-            if (firstPass || Event.current.type == EventType.Repaint)
-            {
-                firstPass = false;
-                myRect.height = GUILayoutUtility.GetLastRect().yMax + 5;
+                Prefs.snapInterval = seconds;
+                Prefs.timeStepMode = Prefs.TimeStepMode.Seconds;
             }
         }
     }
