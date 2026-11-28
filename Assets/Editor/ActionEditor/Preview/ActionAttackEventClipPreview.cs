@@ -227,19 +227,20 @@ namespace GameFramework.Action
                     string Value(string field) =>
                         columns.TryGetValue(field, out var column) && column < row.Length ? row[column].Trim() : string.Empty;
 
-                    var height = 0f;
                     if (
                         !int.TryParse(Value("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
                         || !int.TryParse(Value("hitType"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var hitType)
-                        || !TryReadNumber(Value("radius"), out var radius)
+                        || !int.TryParse(Value("radius"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var radius)
+                        || !int.TryParse(Value("height"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var height)
                         || !TryReadOffset(Value("posOffset"), out var offset)
-                        || !TryReadNumber(Value("height"), out height)
                     )
                     {
                         continue;
                     }
 
-                    result[id] = new AttackPreviewConfig(hitType, Value("poly"), radius, height, offset);
+                    result[id] = new AttackPreviewConfig(
+                        hitType, Value("poly"), radius * CentimetersToMeters, height * CentimetersToMeters, offset
+                    );
                 }
                 return result;
             }
