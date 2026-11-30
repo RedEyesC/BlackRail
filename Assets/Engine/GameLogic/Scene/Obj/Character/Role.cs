@@ -37,18 +37,16 @@ namespace GameLogic
 
             if (_actionController != null)
             {
-                InputAction horizontal = InputManager.GetAction("Action", "Horizontal");
-                InputAction vertical = InputManager.GetAction("Action", "Vertical");
-                Vector2 moveInput = new Vector2(horizontal?.GetAxis() ?? 0f, vertical?.GetAxis() ?? 0f);
-                moveInput = Vector2.ClampMagnitude(moveInput, 1f);
-                Vector3 moveDirection = GetCameraRelativeMoveDirection(moveInput);
-                bool hasMoveRequest = (horizontal?.GetAxisRaw() ?? 0f) != 0f || (vertical?.GetAxisRaw() ?? 0f) != 0f;
+                Vector2 moveInput = new Vector2(
+                    InputManager.GetAxis("Action", "Horizontal"),
+                    InputManager.GetAxis("Action", "Vertical")
+                );
                 if (InputManager.GetButtonDown("Action", "LightAttack"))
                 {
                     RequestAction(RoleActionId.LightAttack);
                 }
 
-                _actionController.Update(elapseSeconds, moveDirection, moveInput.magnitude, hasMoveRequest);
+                _actionController.Update(elapseSeconds, GetCameraRelativeMoveInput(moveInput));
             }
 
             base.Update(nowTime, elapseSeconds);
@@ -65,9 +63,9 @@ namespace GameLogic
             base.Destroy();
         }
 
-        private Vector3 GetCameraRelativeMoveDirection(Vector2 moveInput)
+        private static Vector3 GetCameraRelativeMoveInput(Vector2 moveInput)
         {
-            if (moveInput.sqrMagnitude <= 0.0001f)
+            if (moveInput == Vector2.zero)
             {
                 return Vector3.zero;
             }
@@ -85,10 +83,7 @@ namespace GameLogic
             }
 
             Vector3 cameraLeft = Vector3.Cross(cameraForward, Vector3.up).normalized;
-            Vector3 direction = cameraLeft * moveInput.x + cameraForward * moveInput.y;
-            direction.y = 0f;
-
-            return direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.zero;
+            return cameraLeft * moveInput.x + cameraForward * moveInput.y;
         }
     }
 }

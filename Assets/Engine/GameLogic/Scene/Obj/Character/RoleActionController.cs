@@ -63,14 +63,15 @@ namespace GameLogic
             }
         }
 
-        public void Update(float deltaTime, Vector3 moveDirection, float moveAmount, bool hasMoveRequest)
+        public void Update(float deltaTime, Vector3 worldMoveInput)
         {
             if (deltaTime <= 0f)
             {
                 return;
             }
 
-            if (CurrentAction != RoleActionId.None && ShouldReturnToLocomotion(hasMoveRequest))
+            MovementController.MoveIntent moveIntent = movement.GetMoveIntent(worldMoveInput);
+            if (CurrentAction != RoleActionId.None && ShouldReturnToLocomotion(moveIntent.HasInput))
             {
                 CurrentAction = RoleActionId.None;
                 animation = null;
@@ -79,7 +80,7 @@ namespace GameLogic
             UpdatePendingAction(deltaTime);
             bool allowLocomotion = CurrentAction == RoleActionId.None;
             bool lockMovement = !allowLocomotion && Actions[CurrentAction].LockMovement;
-            movement.Update(deltaTime, moveDirection, moveAmount, hasMoveRequest, allowLocomotion, lockMovement);
+            movement.Update(deltaTime, moveIntent, allowLocomotion, lockMovement);
         }
 
         private bool ShouldReturnToLocomotion(bool hasMoveRequest)

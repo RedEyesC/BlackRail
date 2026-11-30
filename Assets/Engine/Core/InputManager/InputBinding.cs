@@ -20,6 +20,8 @@ namespace GameFramework.Input
 		private float _deadZone;
 		private float _gravity;
 		private float _sensitivity = 1.0f;
+		private float _initialMagnitude;
+		private bool _releaseImmediately;
         private float _scale = 1.0f;
 		private bool _snap;
 		private bool _invert;
@@ -32,6 +34,7 @@ namespace GameFramework.Input
 
 		private string _rawAxisName;
 		private float _value;
+		private float _rawDigitalAxisValue;
 		private bool _isAxisDirty;
 		private bool _isTypeDirty;
 		private ButtonState _remoteButtonState;
@@ -71,6 +74,18 @@ namespace GameFramework.Input
 		{
 			get { return _sensitivity; }
 			set { _sensitivity = Math.Max(value, 0.0f); }
+		}
+
+		public float InitialMagnitude
+		{
+			get { return _initialMagnitude; }
+			set { _initialMagnitude = Mathf.Clamp01(value); }
+		}
+
+		public bool ReleaseImmediately
+		{
+			get { return _releaseImmediately; }
+			set { _releaseImmediately = value; }
 		}
 
         public float Scale
@@ -203,11 +218,9 @@ namespace GameFramework.Input
 		public void Initialize()
 		{
 			UpdateRawAxisName();
-			_value = AXIS_NEUTRAL;
+			Reset();
 			_isAxisDirty = false;
 			_isTypeDirty = false;
-			_remoteButtonState = ButtonState.Released;
-			_analogButtonState = ButtonState.Released;
 		}
 
 		public void Update(float deltaTime)
@@ -225,10 +238,9 @@ namespace GameFramework.Input
 				_isAxisDirty = false;
 			}
 
-			bool bothKeysDown = UnityEngine.Input.GetKey(_positive) && UnityEngine.Input.GetKey(_negative);
-			if(_type == InputType.DigitalAxis && !bothKeysDown)
+			if(_type == InputType.DigitalAxis)
 			{
-				UpdateDigitalAxisValue(deltaTime);
+				UpdateDigitalAxis(deltaTime);
 			}
 			if(_type == InputType.AnalogButton || _type == InputType.GamepadAnalogButton)
 			{
@@ -236,53 +248,46 @@ namespace GameFramework.Input
 			}
 		}
 
-		private void UpdateDigitalAxisValue(float deltaTime)
+		private void UpdateDigitalAxis(float deltaTime)
 		{
-			if(UnityEngine.Input.GetKey(_positive))
+			bool positiveHeld = UnityEngine.Input.GetKey(_positive);
+			bool negativeHeld = UnityEngine.Input.GetKey(_negative);
+			if(positiveHeld && negativeHeld)
 			{
-				if(_value < AXIS_NEUTRAL && _snap)
+				bool positivePressed = UnityEngine.Input.GetKeyDown(_positive);
+				bool negativePressed = UnityEngine.Input.GetKeyDown(_negative);
+				if(positivePressed != negativePressed)
 				{
-					_value = AXIS_NEUTRAL;
-				}
-
-				_value += _sensitivity * deltaTime;
-				if(_value > AXIS_POSITIVE)
-				{
-					_value = AXIS_POSITIVE;
-				}
-			}
-			else if(UnityEngine.Input.GetKey(_negative))
-			{
-				if(_value > AXIS_NEUTRAL && _snap)
-				{
-					_value = AXIS_NEUTRAL;
-				}
-
-				_value -= _sensitivity * deltaTime;
-				if(_value < AXIS_NEGATIVE)
-				{
-					_value = AXIS_NEGATIVE;
+					_rawDigitalAxisValue = positivePressed ? AXIS_POSITIVE : AXIS_NEGATIVE;
 				}
 			}
 			else
 			{
-				if(_value < AXIS_NEUTRAL)
-				{
-					_value += _gravity * deltaTime;
-					if(_value > AXIS_NEUTRAL)
-					{
-						_value = AXIS_NEUTRAL;
-					}
-				}
-				else if(_value > AXIS_NEUTRAL)
-				{
-					_value -= _gravity * deltaTime;
-					if(_value < AXIS_NEUTRAL)
-					{
-						_value = AXIS_NEUTRAL;
-					}
-				}
+				_rawDigitalAxisValue = positiveHeld ? AXIS_POSITIVE : negativeHeld ? AXIS_NEGATIVE : AXIS_NEUTRAL;
 			}
+
+			UpdateDigitalAxisValue(deltaTime, _rawDigitalAxisValue);
+		}
+
+		private void UpdateDigitalAxisValue(float deltaTime, float direction)
+		{
+			if(direction == AXIS_NEUTRAL)
+			{
+				_value = _releaseImmediately ? AXIS_NEUTRAL : Mathf.MoveTowards(_value, AXIS_NEUTRAL, _gravity * deltaTime);
+				return;
+			}
+
+			if(_snap)
+			{
+				// Reverse the direction without resetting the simulated stick's magnitude.
+				_value = direction * Mathf.Max(Mathf.Abs(_value), _initialMagnitude);
+			}
+			else if(_value == AXIS_NEUTRAL)
+			{
+				_value = direction * _initialMagnitude;
+			}
+
+			_value = Mathf.MoveTowards(_value, direction, _sensitivity * deltaTime);
 		}
 
 		private void UpdateAnalogButtonValue()
@@ -315,8 +320,7 @@ namespace GameFramework.Input
 
 			if(_type == InputType.DigitalAxis || _type == InputType.RemoteAxis)
 			{
-                axis = axis * _scale;
-				axis = _invert ? -_value : _value;
+				axis = (_invert ? -_value : _value) * _scale;
 			}
 			else if(_type == InputType.MouseAxis)
 			{
@@ -353,7 +357,7 @@ namespace GameFramework.Input
 		}
 
 		///<summary>
-		///	Returns raw input with no sensitivity or smoothing applyed.
+		///	Returns raw input without sensitivity or smoothing.
 		/// </summary>
 		public float? GetAxisRaw()
 		{
@@ -361,14 +365,11 @@ namespace GameFramework.Input
 
 			if(_type == InputType.DigitalAxis)
 			{
-				if(UnityEngine.Input.GetKey(_positive))
-				{
-					axis = _invert ? -AXIS_POSITIVE : AXIS_POSITIVE;
-				}
-				else if(UnityEngine.Input.GetKey(_negative))
-				{
-					axis = _invert ? -AXIS_NEGATIVE : AXIS_NEGATIVE;
-				}
+				axis = _invert ? -_rawDigitalAxisValue : _rawDigitalAxisValue;
+			}
+			else if(_type == InputType.RemoteAxis)
+			{
+				axis = _invert ? -_value : _value;
 			}
 			else if(_type == InputType.MouseAxis || _type == InputType.AnalogAxis)
 			{
@@ -501,6 +502,8 @@ namespace GameFramework.Input
 			_deadZone = source._deadZone;
 			_gravity = source._gravity;
 			_sensitivity = source._sensitivity;
+			_initialMagnitude = source._initialMagnitude;
+			_releaseImmediately = source._releaseImmediately;
             _scale = source._scale;
 			_snap = source._snap;
 			_invert = source._invert;
@@ -515,6 +518,7 @@ namespace GameFramework.Input
 		public void Reset()
 		{
 			_value = AXIS_NEUTRAL;
+			_rawDigitalAxisValue = AXIS_NEUTRAL;
 			_remoteButtonState = ButtonState.Released;
 			_analogButtonState = ButtonState.Released;
 		}
@@ -626,6 +630,8 @@ namespace GameFramework.Input
                 _deadZone = source._deadZone,
                 _gravity = source._gravity,
                 _sensitivity = source._sensitivity,
+                _initialMagnitude = source._initialMagnitude,
+                _releaseImmediately = source._releaseImmediately,
                 _scale = source._scale,
 				_snap = source._snap,
 				_invert = source._invert,

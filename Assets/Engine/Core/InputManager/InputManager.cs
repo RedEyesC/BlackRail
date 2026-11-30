@@ -105,7 +105,17 @@ namespace GameFramework.Input
         }
 
 
-        public static InputAction CreateDigitalAxis(string controlSchemeName, string axisName, KeyCode positive, KeyCode negative, float gravity, float sensitivity, bool snap)
+        public static InputAction CreateDigitalAxis(
+            string controlSchemeName,
+            string axisName,
+            KeyCode positive,
+            KeyCode negative,
+            float gravity,
+            float sensitivity,
+            bool snap,
+            float initialMagnitude = 0f,
+            bool releaseImmediately = false
+        )
         {
             ControlScheme scheme = GetControlScheme(controlSchemeName);
             InputAction action = scheme.CreateNewAction(axisName);
@@ -116,6 +126,8 @@ namespace GameFramework.Input
             primary.Gravity = gravity;
             primary.Sensitivity = sensitivity;
             primary.Snap = snap;
+            primary.InitialMagnitude = initialMagnitude;
+            primary.ReleaseImmediately = releaseImmediately;
 
             action.Initialize();
 

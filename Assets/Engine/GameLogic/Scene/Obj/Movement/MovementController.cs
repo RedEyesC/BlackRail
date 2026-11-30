@@ -23,6 +23,8 @@ namespace GameLogic
         public float acceleration = 28f;
         public float brakingDeceleration = 34f;
         public float directionChangeAccelerationMultiplier = 2f;
+        public float sharpTurnAngle = 120f;
+        public float moveAlignmentAngle = 50f;
         public float rotationSpeed = 1080f;
         public bool rotateToMoveDirection = true;
 
@@ -43,6 +45,22 @@ namespace GameLogic
         public string run = "Run";
         public string idle = "Idle";
 
+        public readonly struct MoveIntent
+        {
+            public readonly Vector3 Direction;
+            public readonly float Amount;
+            public readonly bool WantsRun;
+
+            public bool HasInput => Direction != Vector3.zero;
+
+            public MoveIntent(Vector3 direction, float amount, bool wantsRun)
+            {
+                Direction = direction;
+                Amount = amount;
+                WantsRun = wantsRun;
+            }
+        }
+
         private AnimPlayableComponent.LinearMixerState _locomotionState;
         private readonly AnimPlayableComponent.LinearMixerTransition _locomotionTransition;
         private AnimPlayableComponent.State _runStopState;
@@ -51,41 +69,45 @@ namespace GameLogic
         private readonly ModelObj model;
 
         private Vector3 velocity;
-        private Vector3 previousPosition;
-        private Vector3 desiredMoveDirection;
         private Vector3 facingForward = Vector3.forward;
-        private float desiredYaw;
         private float facingYaw;
-        private float rawMoveInputAmount;
-        private float moveInputAmount;
         private float locomotionValue;
         private float moveSpeed;
-        private float measuredPlanarSpeed;
-        private float targetMoveSpeed;
-        private bool hasPreviousPosition;
         private bool hadMoveRequest;
 
         public MovementController(Obj owner, ModelObj model)
         {
             this.owner = owner;
             this.model = model;
+            if (owner != null && owner.root != null)
+            {
+                SetFacingForward(owner.root.forward);
+            }
+
             _locomotionTransition = CreateLocomotionTransition();
             model.RequestAnimation(_locomotionTransition);
             model.RequestAnimation(RunStopClip);
-            PlayLocomotion(0f);
+            UpdateLocomotionAnimation(0f);
         }
 
-        public string CurrentStateName => ShouldReturnToIdle() ? "Idle" : "Locomotion";
+        public Vector3 PlanarVelocity { get; private set; }
+        // A nonzero planar direction lets the character face a target while moving independently.
+        public Vector3 FacingDirectionOverride { get; set; }
+        public string CurrentStateName => !hadMoveRequest && PlanarVelocity.magnitude <= locomotionExitSpeed ? "Idle" : "Locomotion";
 
-        private bool HasMoveInput => rawMoveInputAmount > inputDeadZone && desiredMoveDirection != Vector3.zero;
-        private bool WantsRun => rawMoveInputAmount >= runInputThreshold;
-
-        // Public control API.
-        private void SetMoveInput(Vector3 worldMoveDirection, float inputAmount)
+        public MoveIntent GetMoveIntent(Vector3 worldMoveInput)
         {
-            rawMoveInputAmount = Mathf.Clamp01(inputAmount);
-            desiredMoveDirection = rawMoveInputAmount > inputDeadZone ? NormalizePlanar(worldMoveDirection) : Vector3.zero;
-            moveInputAmount = HasMoveInput ? GetEffectiveInputAmount(rawMoveInputAmount) : 0f;
+            worldMoveInput.y = 0f;
+            float magnitude = worldMoveInput.magnitude;
+            if (magnitude <= inputDeadZone || magnitude <= 0f)
+            {
+                return default;
+            }
+
+            float inputAmount = Mathf.Clamp01(magnitude);
+            float normalizedInput = Mathf.InverseLerp(inputDeadZone, 1f, inputAmount);
+            float amount = Mathf.Pow(normalizedInput, Mathf.Max(0.01f, inputResponsePower));
+            return new MoveIntent(worldMoveInput / magnitude, amount, inputAmount >= runInputThreshold);
         }
 
         public void SetFacingForward(Vector3 forward)
@@ -103,31 +125,29 @@ namespace GameLogic
             moveSpeed = Mathf.Max(0f, speed);
         }
 
-        public void Update(
-            float deltaTime,
-            Vector3 moveDirection,
-            float moveAmount,
-            bool hasMoveRequest,
-            bool allowLocomotion,
-            bool lockMovement
-        )
+        public void Update(float deltaTime, MoveIntent intent, bool allowLocomotion, bool lockMovement)
         {
-            UpdateRunStop(hasMoveRequest, allowLocomotion);
-            hadMoveRequest = hasMoveRequest;
-            bool playMixer = allowLocomotion && _runStopState == null;
-            SetMoveInput(moveDirection, playMixer ? moveAmount : 0f);
-            UpdateDesiredYaw();
-            UpdateCodeDrivenMovement(deltaTime, lockMovement);
-            DampLocomotionValue(deltaTime, GetTargetLocomotionValue());
-            if (playMixer)
+            if (deltaTime <= 0f || owner == null || owner.root == null)
             {
-                EnsureLocomotionPlaying(locomotionValue);
-                UpdateLocomotionParameter(locomotionValue);
-                UpdateAnimationPlaybackSpeed();
+                return;
+            }
+
+            float previousPlanarSpeed = PlanarVelocity.magnitude;
+            UpdateMovement(deltaTime, intent, lockMovement);
+
+            float planarSpeed = PlanarVelocity.magnitude;
+            float targetValue = planarSpeed > locomotionExitSpeed ? GetLocomotionValueFromSpeed(planarSpeed) : 0f;
+            DampLocomotionValue(deltaTime, targetValue);
+
+            UpdateRunStop(intent.HasInput, allowLocomotion, previousPlanarSpeed);
+            hadMoveRequest = allowLocomotion && intent.HasInput;
+            if (allowLocomotion && _runStopState == null)
+            {
+                UpdateLocomotionAnimation(planarSpeed);
             }
         }
 
-        private void UpdateRunStop(bool hasMoveRequest, bool allowLocomotion)
+        private void UpdateRunStop(bool hasMoveRequest, bool allowLocomotion, float previousPlanarSpeed)
         {
             if (!allowLocomotion)
             {
@@ -148,7 +168,7 @@ namespace GameLogic
             if (
                 hadMoveRequest
                 && !hasMoveRequest
-                && GetCurrentPlanarSpeed() > walkForwardSpeed * GetMoveSpeedScale()
+                && previousPlanarSpeed > walkForwardSpeed * GetMoveSpeedScale()
                 && model.TryPlayAnimation(RunStopClip, 0.10f, out AnimPlayableComponent.State state) == AnimationPlayResult.Played
             )
             {
@@ -163,41 +183,24 @@ namespace GameLogic
             locomotionValue = Mathf.Lerp(locomotionValue, targetValue, lerp);
         }
 
-        private void PlayLocomotion(float parameter)
+        private void UpdateLocomotionAnimation(float planarSpeed)
         {
-            locomotionValue = parameter;
-            EnsureLocomotionPlaying(parameter);
-            UpdateLocomotionParameter(parameter);
-        }
-
-        private void EnsureLocomotionPlaying(float parameter)
-        {
-            if (_locomotionState != null && _locomotionState.IsValid && _locomotionState.IsCurrent)
+            bool hasValidState = _locomotionState != null && _locomotionState.IsValid;
+            if (!hasValidState || !_locomotionState.IsCurrent)
             {
-                UpdateLocomotionPlaybackSpeed();
-                return;
+                _locomotionTransition.DefaultParameter = locomotionValue;
+                _locomotionTransition.FadeDuration = hasValidState ? 0.12f : 0f;
+                AnimationPlayResult result = model.TryPlayAnimation(_locomotionTransition, out AnimPlayableComponent.State state);
+                if (result != AnimationPlayResult.Played || state is not AnimPlayableComponent.LinearMixerState mixer)
+                {
+                    return;
+                }
+
+                _locomotionState = mixer;
             }
 
-            _locomotionTransition.DefaultParameter = parameter;
-            _locomotionTransition.FadeDuration = _locomotionState != null && _locomotionState.IsValid ? 0.12f : 0f;
-            AnimationPlayResult result = model.TryPlayAnimation(_locomotionTransition, out AnimPlayableComponent.State state);
-            if (result == AnimationPlayResult.Played)
-            {
-                _locomotionState = state as AnimPlayableComponent.LinearMixerState;
-            }
-
-            UpdateLocomotionPlaybackSpeed();
-        }
-
-        private void UpdateLocomotionParameter(float parameter)
-        {
-            if (_locomotionState == null || !_locomotionState.IsValid)
-            {
-                EnsureLocomotionPlaying(parameter);
-                return;
-            }
-
-            _locomotionState.Parameter = parameter;
+            _locomotionState.Parameter = locomotionValue;
+            _locomotionState.PlaybackSpeed = CalculateAnimationPlaybackSpeed(_locomotionState, planarSpeed);
         }
 
         private AnimPlayableComponent.LinearMixerTransition CreateLocomotionTransition()
@@ -217,28 +220,8 @@ namespace GameLogic
             return transition;
         }
 
-        private float GetTargetLocomotionValue()
-        {
-            if (HasMoveInput)
-            {
-                return WantsRun ? 2f : 1f;
-            }
-
-            return GetLocomotionValueFromSpeed(GetCurrentPlanarSpeed());
-        }
-
-        private bool ShouldReturnToIdle()
-        {
-            return !HasMoveInput && GetCurrentPlanarSpeed() <= locomotionExitSpeed;
-        }
-
         private float GetLocomotionValueFromSpeed(float speed)
         {
-            if (speed <= 0f)
-            {
-                return 0f;
-            }
-
             float speedScale = GetMoveSpeedScale();
             float walkSpeed = Mathf.Max(0.0001f, walkForwardSpeed * speedScale);
             float runSpeed = Mathf.Max(walkSpeed + 0.0001f, runForwardSpeed * speedScale);
@@ -251,65 +234,23 @@ namespace GameLogic
         }
 
         // Playback speed matching.
-        private void UpdateAnimationPlaybackSpeed()
+        private float CalculateAnimationPlaybackSpeed(AnimPlayableComponent.State state, float planarSpeed)
         {
-            if (!syncAnimationPlaybackSpeed)
-            {
-                if (_locomotionState != null && _locomotionState.IsValid)
-                {
-                    _locomotionState.PlaybackSpeed = 1f;
-                }
-
-                return;
-            }
-
-            if (_locomotionState == null || !_locomotionState.IsValid || !_locomotionState.IsCurrent)
-            {
-                return;
-            }
-
-            ApplyAnimationPlaybackSpeed(_locomotionState);
-        }
-
-        private void UpdateLocomotionPlaybackSpeed()
-        {
-            if (_locomotionState == null || !_locomotionState.IsValid)
-            {
-                return;
-            }
-
-            ApplyAnimationPlaybackSpeed(_locomotionState);
-        }
-
-        private void ApplyAnimationPlaybackSpeed(AnimPlayableComponent.State state)
-        {
-            if (state == null || !state.IsValid)
-            {
-                return;
-            }
-
-            state.PlaybackSpeed = CalculateAnimationPlaybackSpeed(state);
-        }
-
-        private float CalculateAnimationPlaybackSpeed(AnimPlayableComponent.State state)
-        {
-            if (!syncAnimationPlaybackSpeed || state == null)
+            if (!syncAnimationPlaybackSpeed || locomotionValue <= animationSpeedEpsilon)
             {
                 return 1f;
             }
 
             float animatedPlanarSpeed = GetStateAnimatedPlanarSpeed(state);
 
-            float currentPlanarSpeed = GetCurrentPlanarSpeed();
-            float targetSpeed = currentPlanarSpeed > animationSpeedEpsilon ? currentPlanarSpeed : targetMoveSpeed;
-            if (targetSpeed <= animationSpeedEpsilon || animatedPlanarSpeed <= animationSpeedEpsilon)
+            if (animatedPlanarSpeed <= animationSpeedEpsilon)
             {
                 return 1f;
             }
 
             float minSpeed = Mathf.Min(minAnimationPlaybackSpeed, maxAnimationPlaybackSpeed);
             float maxSpeed = Mathf.Max(minAnimationPlaybackSpeed, maxAnimationPlaybackSpeed);
-            return Mathf.Clamp(targetSpeed / animatedPlanarSpeed, minSpeed, maxSpeed);
+            return Mathf.Clamp(planarSpeed / animatedPlanarSpeed, minSpeed, maxSpeed);
         }
 
         private float GetStateAnimatedPlanarSpeed(AnimPlayableComponent.State state)
@@ -339,46 +280,23 @@ namespace GameLogic
         }
 
         // Movement targets and speed calculation.
-        private float GetTargetMoveSpeed()
-        {
-            if (!HasMoveInput)
-            {
-                return 0f;
-            }
-
-            return GetDirectionalMoveSpeed(desiredMoveDirection) * moveInputAmount;
-        }
-
-        private float GetDirectionalMoveSpeed(Vector3 worldDirection)
-        {
-            Vector3 forward = NormalizePlanar(facingForward);
-            if (forward == Vector3.zero || worldDirection == Vector3.zero)
-            {
-                return GetForwardSpeed();
-            }
-
-            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
-            float sideAmount = Mathf.Abs(Vector3.Dot(worldDirection, right));
-            float forwardAmount = Mathf.Abs(Vector3.Dot(worldDirection, forward));
-            float totalAmount = sideAmount + forwardAmount;
-            if (totalAmount <= 0.0001f)
-            {
-                return GetForwardSpeed();
-            }
-
-            return (sideAmount * GetSideSpeed() + forwardAmount * GetForwardSpeed()) / totalAmount;
-        }
-
-        private float GetForwardSpeed()
+        private float GetTargetMoveSpeed(MoveIntent intent, bool faceMovement)
         {
             float speedScale = GetMoveSpeedScale();
-            return (WantsRun ? runForwardSpeed : walkForwardSpeed) * speedScale;
-        }
+            float forwardSpeed = intent.WantsRun ? runForwardSpeed : walkForwardSpeed;
+            if (faceMovement)
+            {
+                float startAngle = Mathf.Clamp(moveAlignmentAngle, 1f, 90f) * Mathf.Deg2Rad;
+                float alignment = Vector3.Dot(facingForward, intent.Direction);
+                float turnSpeedScale = Mathf.InverseLerp(Mathf.Cos(startAngle), Mathf.Cos(startAngle * 0.5f), alignment);
+                return forwardSpeed * speedScale * intent.Amount * turnSpeedScale;
+            }
 
-        private float GetSideSpeed()
-        {
-            float speedScale = GetMoveSpeedScale();
-            return (WantsRun ? runSideSpeed : walkSideSpeed) * speedScale;
+            float sideSpeed = intent.WantsRun ? runSideSpeed : walkSideSpeed;
+            Vector3 right = Vector3.Cross(Vector3.up, facingForward);
+            float sideAmount = Mathf.Abs(Vector3.Dot(intent.Direction, right));
+            float forwardAmount = Mathf.Abs(Vector3.Dot(intent.Direction, facingForward));
+            return Mathf.Lerp(forwardSpeed, sideSpeed, sideAmount / (sideAmount + forwardAmount)) * speedScale * intent.Amount;
         }
 
         private float GetMoveSpeedScale()
@@ -391,120 +309,77 @@ namespace GameLogic
             return moveSpeed / runForwardSpeed;
         }
 
-        private float GetCurrentPlanarSpeed()
-        {
-            Vector3 planarVelocity = velocity;
-            planarVelocity.y = 0f;
-            return Mathf.Max(measuredPlanarSpeed, planarVelocity.magnitude);
-        }
-
         // Code-driven movement.
-        private void UpdateCodeDrivenMovement(float deltaTime, bool lockMovement)
+        private void UpdateMovement(float deltaTime, MoveIntent intent, bool lockMovement)
         {
-            if (deltaTime <= 0f || owner == null || owner.root == null)
-            {
-                return;
-            }
-
             if (lockMovement)
             {
                 velocity = Vector3.zero;
-                targetMoveSpeed = 0f;
             }
             else
             {
-                UpdatePlanarVelocity(deltaTime);
-                RotateToDesiredMoveDirection(deltaTime);
+                Vector3 facingTarget = NormalizePlanar(FacingDirectionOverride);
+                bool faceMovement = rotateToMoveDirection && facingTarget == Vector3.zero;
+                bool brakeForTurn = faceMovement && ShouldBrakeForTurn(intent);
+                if (faceMovement && !brakeForTurn)
+                {
+                    facingTarget = intent.Direction;
+                }
+
+                UpdateFacing(facingTarget, deltaTime);
+                UpdatePlanarVelocity(intent, faceMovement, brakeForTurn, deltaTime);
             }
 
             ApplyPlanarMovement(deltaTime);
         }
 
-        private void UpdatePlanarVelocity(float deltaTime)
+        private bool ShouldBrakeForTurn(MoveIntent intent)
         {
-            targetMoveSpeed = GetTargetMoveSpeed();
-            Vector3 targetVelocity = desiredMoveDirection * targetMoveSpeed;
+            if (!intent.HasInput || velocity.sqrMagnitude <= locomotionExitSpeed * locomotionExitSpeed)
+            {
+                return false;
+            }
 
-            float currentAcceleration = GetVelocityAcceleration(targetVelocity);
-            velocity = Vector3.MoveTowards(velocity, targetVelocity, currentAcceleration * deltaTime);
-
-            velocity.y = 0f;
+            float alignment = Vector3.Dot(velocity.normalized, intent.Direction);
+            return alignment <= Mathf.Cos(Mathf.Clamp(sharpTurnAngle, 90f, 180f) * Mathf.Deg2Rad);
         }
 
-        private float GetVelocityAcceleration(Vector3 targetVelocity)
+        private void UpdatePlanarVelocity(MoveIntent intent, bool faceMovement, bool brakeForTurn, float deltaTime)
         {
-            Vector3 planarVelocity = velocity;
-            planarVelocity.y = 0f;
-            targetVelocity.y = 0f;
-
-            if (!HasMoveInput || targetVelocity.sqrMagnitude <= 0.0001f)
+            if (!intent.HasInput || brakeForTurn)
             {
-                return brakingDeceleration;
+                float brakeMultiplier = brakeForTurn ? Mathf.Max(1f, directionChangeAccelerationMultiplier) : 1f;
+                velocity = Vector3.MoveTowards(velocity, Vector3.zero, brakingDeceleration * brakeMultiplier * deltaTime);
+                return;
             }
 
-            if (planarVelocity.sqrMagnitude <= 0.0001f)
-            {
-                return acceleration;
-            }
-
-            float directionDot = Vector3.Dot(planarVelocity.normalized, targetVelocity.normalized);
-            if (directionDot < 0.35f)
-            {
-                return acceleration * Mathf.Max(1f, directionChangeAccelerationMultiplier);
-            }
-
-            return targetVelocity.sqrMagnitude >= planarVelocity.sqrMagnitude ? acceleration : brakingDeceleration;
+            float targetSpeed = GetTargetMoveSpeed(intent, faceMovement);
+            float rate = targetSpeed * targetSpeed >= velocity.sqrMagnitude ? acceleration : brakingDeceleration;
+            velocity = Vector3.MoveTowards(velocity, intent.Direction * targetSpeed, rate * deltaTime);
         }
 
-        private void RotateToDesiredMoveDirection(float deltaTime)
+        private void UpdateFacing(Vector3 direction, float deltaTime)
         {
-            if (!rotateToMoveDirection || desiredMoveDirection == Vector3.zero)
+            if (direction == Vector3.zero)
             {
                 return;
             }
 
-            float targetYaw = desiredYaw;
-            targetYaw = facingYaw + Mathf.DeltaAngle(facingYaw, targetYaw);
-
-            float yawDelta = Mathf.DeltaAngle(facingYaw, targetYaw);
-            float yawStep = Mathf.Clamp(yawDelta, -rotationSpeed * deltaTime, rotationSpeed * deltaTime);
-
-            facingYaw = NormalizeYaw(facingYaw + yawStep);
+            float targetYaw = DirectionToYaw(direction);
+            facingYaw = Mathf.MoveTowardsAngle(facingYaw, targetYaw, rotationSpeed * deltaTime);
             facingForward = YawToDirection(facingYaw);
             owner.SetDir(facingForward.x, facingForward.z);
         }
 
         private void ApplyPlanarMovement(float deltaTime)
         {
-            Vector3 position = owner.root.position;
-            Vector3 beforePosition = position;
-            Vector3 delta = velocity * deltaTime;
-            if (delta.sqrMagnitude > 0.000001f)
-            {
-                position += delta;
-            }
-
+            Vector3 beforePosition = owner.root.position;
+            Vector3 position = beforePosition + velocity * deltaTime;
             position.y = GetHeightByRayCast(position.x, position.z);
             owner.SetPosition(position.x, position.y, position.z);
-            UpdateMeasuredPlanarSpeed(beforePosition, position, deltaTime);
-        }
-
-        private void UpdateMeasuredPlanarSpeed(Vector3 beforePosition, Vector3 position, float deltaTime)
-        {
-            Vector3 planarDelta = hasPreviousPosition ? position - previousPosition : position - beforePosition;
+            Vector3 planarDelta = owner.root.position - beforePosition;
             planarDelta.y = 0f;
-            measuredPlanarSpeed = deltaTime > 0f ? planarDelta.magnitude / deltaTime : 0f;
-            previousPosition = position;
-            hasPreviousPosition = true;
-        }
-
-        // Movement directions derived from input.
-        private void UpdateDesiredYaw()
-        {
-            if (desiredMoveDirection != Vector3.zero)
-            {
-                desiredYaw = DirectionToYaw(desiredMoveDirection);
-            }
+            PlanarVelocity = planarDelta / deltaTime;
         }
 
         // World helpers.
@@ -537,22 +412,5 @@ namespace GameLogic
             float radians = yaw * Mathf.Deg2Rad;
             return new Vector3(Mathf.Sin(radians), 0f, Mathf.Cos(radians));
         }
-
-        private static float NormalizeYaw(float yaw)
-        {
-            return Mathf.DeltaAngle(0f, yaw);
-        }
-
-        private float GetEffectiveInputAmount(float inputAmount)
-        {
-            if (inputAmount <= inputDeadZone)
-            {
-                return 0f;
-            }
-
-            float normalizedInput = Mathf.InverseLerp(inputDeadZone, 1f, inputAmount);
-            return Mathf.Pow(normalizedInput, Mathf.Max(0.01f, inputResponsePower));
-        }
-
     }
 }
