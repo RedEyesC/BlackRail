@@ -7,7 +7,9 @@ namespace GameLogic
     {
         private float _moveSpeed = 4f;
 
-        private MovementController _movementController;
+        private RoleActionController _actionController;
+
+        public RoleActionId CurrentAction => _actionController?.CurrentAction ?? RoleActionId.None;
 
         public Role()
             : base(BodyType.Role) { }
@@ -17,34 +19,50 @@ namespace GameLogic
             base.Init(bodyType);
 
             SetModelChangeCallback(
-                (obj) =>
+                (model) =>
                 {
-                    _movementController = new MovementController(this);
-                    HandleMoveSpeedChanged();
+                    var movement = new MovementController(this, model);
+                    movement.SetMoveSpeed(_moveSpeed);
+                    _actionController = new RoleActionController(model, movement);
                 }
             );
         }
 
-        private void HandleMoveSpeedChanged()
-        {
-            _movementController?.SetMoveSpeed(_moveSpeed);
-        }
-
         public override void Update(float nowTime, float elapseSeconds)
         {
-            float horizontal = InputManager.GetAxis("Action", "Horizontal");
-            float vertical = InputManager.GetAxis("Action", "Vertical");
-
-            if (_movementController != null)
+            if (_drawObj == null)
             {
-                Vector2 moveInput = Vector2.ClampMagnitude(new Vector2(horizontal, vertical), 1f);
-                Vector3 moveDirection = GetCameraRelativeMoveDirection(moveInput);
-                _movementController.SetMoveInput(moveDirection, moveInput.magnitude);
+                return;
+            }
 
-                _movementController.Update(elapseSeconds);
+            if (_actionController != null)
+            {
+                InputAction horizontal = InputManager.GetAction("Action", "Horizontal");
+                InputAction vertical = InputManager.GetAction("Action", "Vertical");
+                Vector2 moveInput = new Vector2(horizontal?.GetAxis() ?? 0f, vertical?.GetAxis() ?? 0f);
+                moveInput = Vector2.ClampMagnitude(moveInput, 1f);
+                Vector3 moveDirection = GetCameraRelativeMoveDirection(moveInput);
+                bool hasMoveRequest = (horizontal?.GetAxisRaw() ?? 0f) != 0f || (vertical?.GetAxisRaw() ?? 0f) != 0f;
+                if (InputManager.GetButtonDown("Action", "LightAttack"))
+                {
+                    RequestAction(RoleActionId.LightAttack);
+                }
+
+                _actionController.Update(elapseSeconds, moveDirection, moveInput.magnitude, hasMoveRequest);
             }
 
             base.Update(nowTime, elapseSeconds);
+        }
+
+        public void RequestAction(RoleActionId action)
+        {
+            _actionController?.RequestAction(action);
+        }
+
+        public override void Destroy()
+        {
+            _actionController = null;
+            base.Destroy();
         }
 
         private Vector3 GetCameraRelativeMoveDirection(Vector2 moveInput)

@@ -146,6 +146,11 @@ namespace GameLogic
 
         public AnimationPlayResult TryPlayAnimation(string clipName, out AnimPlayableComponent.State state)
         {
+            return TryPlayAnimation(clipName, 0f, out state);
+        }
+
+        public AnimationPlayResult TryPlayAnimation(string clipName, float fadeDuration, out AnimPlayableComponent.State state)
+        {
             state = null;
             AnimationResourceStatus status = TryGetLoadedAnimationClip(clipName, out AnimationClip clip);
             if (status != AnimationResourceStatus.Ready)
@@ -153,7 +158,8 @@ namespace GameLogic
                 return GetAnimationPlayResult(status);
             }
 
-            state = PlayLoadedAnim(clip);
+            AnimPlayableComponent animationPlayer = GetAnimationPlayer();
+            state = animationPlayer != null ? animationPlayer.Play(clip, fadeDuration, true) : null;
             return state != null ? AnimationPlayResult.Played : AnimationPlayResult.NotReady;
         }
 
@@ -280,12 +286,6 @@ namespace GameLogic
         private static AnimationClip GetLoadedAnimationClip(AssetRequest request)
         {
             return request?.asset as AnimationClip;
-        }
-
-        private AnimPlayableComponent.State PlayLoadedAnim(AnimationClip clip)
-        {
-            AnimPlayableComponent animationPlayer = GetAnimationPlayer();
-            return animationPlayer != null && clip != null ? animationPlayer.Play(clip, 0f, true) : null;
         }
 
         private AnimPlayableComponent GetAnimationPlayer()

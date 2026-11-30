@@ -5,6 +5,7 @@ namespace GameLogic
 {
     internal sealed partial class MovementController
     {
+        private const string RunStopClip = "Run_End";
         private static Vector3 tempVec3 = new Vector3();
 
         // Input.
@@ -44,8 +45,10 @@ namespace GameLogic
 
         private AnimPlayableComponent.LinearMixerState _locomotionState;
         private readonly AnimPlayableComponent.LinearMixerTransition _locomotionTransition;
+        private AnimPlayableComponent.State _runStopState;
 
         private readonly Obj owner;
+        private readonly ModelObj model;
 
         private Vector3 velocity;
         private Vector3 previousPosition;
@@ -60,12 +63,15 @@ namespace GameLogic
         private float measuredPlanarSpeed;
         private float targetMoveSpeed;
         private bool hasPreviousPosition;
+        private bool hadMoveRequest;
 
-        public MovementController(Obj owner)
+        public MovementController(Obj owner, ModelObj model)
         {
             this.owner = owner;
+            this.model = model;
             _locomotionTransition = CreateLocomotionTransition();
-            owner.RequestAnimation(_locomotionTransition);
+            model.RequestAnimation(_locomotionTransition);
+            model.RequestAnimation(RunStopClip);
             PlayLocomotion(0f);
         }
 
@@ -75,7 +81,7 @@ namespace GameLogic
         private bool WantsRun => rawMoveInputAmount >= runInputThreshold;
 
         // Public control API.
-        public void SetMoveInput(Vector3 worldMoveDirection, float inputAmount)
+        private void SetMoveInput(Vector3 worldMoveDirection, float inputAmount)
         {
             rawMoveInputAmount = Mathf.Clamp01(inputAmount);
             desiredMoveDirection = rawMoveInputAmount > inputDeadZone ? NormalizePlanar(worldMoveDirection) : Vector3.zero;
@@ -97,18 +103,57 @@ namespace GameLogic
             moveSpeed = Mathf.Max(0f, speed);
         }
 
-        public void Update(float deltaTime)
+        public void Update(
+            float deltaTime,
+            Vector3 moveDirection,
+            float moveAmount,
+            bool hasMoveRequest,
+            bool allowLocomotion,
+            bool lockMovement
+        )
         {
+            UpdateRunStop(hasMoveRequest, allowLocomotion);
+            hadMoveRequest = hasMoveRequest;
+            bool playMixer = allowLocomotion && _runStopState == null;
+            SetMoveInput(moveDirection, playMixer ? moveAmount : 0f);
             UpdateDesiredYaw();
-            UpdateCodeDrivenMovement(deltaTime);
-            UpdateLocomotionAnimation(deltaTime);
+            UpdateCodeDrivenMovement(deltaTime, lockMovement);
+            DampLocomotionValue(deltaTime, GetTargetLocomotionValue());
+            if (playMixer)
+            {
+                EnsureLocomotionPlaying(locomotionValue);
+                UpdateLocomotionParameter(locomotionValue);
+                UpdateAnimationPlaybackSpeed();
+            }
         }
 
-        // Frame update.
-        private void UpdateLocomotionAnimation(float deltaTime)
+        private void UpdateRunStop(bool hasMoveRequest, bool allowLocomotion)
         {
-            UpdateLocomotionBlend(deltaTime);
-            UpdateAnimationPlaybackSpeed();
+            if (!allowLocomotion)
+            {
+                _runStopState = null;
+                return;
+            }
+
+            if (_runStopState != null)
+            {
+                if (hasMoveRequest || !_runStopState.IsCurrent || _runStopState.NormalizedTime >= 1f)
+                {
+                    _runStopState = null;
+                }
+
+                return;
+            }
+
+            if (
+                hadMoveRequest
+                && !hasMoveRequest
+                && GetCurrentPlanarSpeed() > walkForwardSpeed * GetMoveSpeedScale()
+                && model.TryPlayAnimation(RunStopClip, 0.10f, out AnimPlayableComponent.State state) == AnimationPlayResult.Played
+            )
+            {
+                _runStopState = state;
+            }
         }
 
         // Locomotion mixer.
@@ -116,15 +161,6 @@ namespace GameLogic
         {
             float lerp = locomotionDampTime <= 0f ? 1f : 1f - Mathf.Exp(-deltaTime / locomotionDampTime);
             locomotionValue = Mathf.Lerp(locomotionValue, targetValue, lerp);
-        }
-
-        private void UpdateLocomotionBlend(float deltaTime)
-        {
-            float targetValue = GetTargetLocomotionValue();
-            DampLocomotionValue(deltaTime, targetValue);
-
-            EnsureLocomotionPlaying(locomotionValue);
-            UpdateLocomotionParameter(locomotionValue);
         }
 
         private void PlayLocomotion(float parameter)
@@ -143,7 +179,8 @@ namespace GameLogic
             }
 
             _locomotionTransition.DefaultParameter = parameter;
-            AnimationPlayResult result = owner.TryPlayAnimation(_locomotionTransition, out AnimPlayableComponent.State state);
+            _locomotionTransition.FadeDuration = _locomotionState != null && _locomotionState.IsValid ? 0.12f : 0f;
+            AnimationPlayResult result = model.TryPlayAnimation(_locomotionTransition, out AnimPlayableComponent.State state);
             if (result == AnimationPlayResult.Played)
             {
                 _locomotionState = state as AnimPlayableComponent.LinearMixerState;
@@ -362,15 +399,24 @@ namespace GameLogic
         }
 
         // Code-driven movement.
-        private void UpdateCodeDrivenMovement(float deltaTime)
+        private void UpdateCodeDrivenMovement(float deltaTime, bool lockMovement)
         {
             if (deltaTime <= 0f || owner == null || owner.root == null)
             {
                 return;
             }
 
-            UpdatePlanarVelocity(deltaTime);
-            RotateToDesiredMoveDirection(deltaTime);
+            if (lockMovement)
+            {
+                velocity = Vector3.zero;
+                targetMoveSpeed = 0f;
+            }
+            else
+            {
+                UpdatePlanarVelocity(deltaTime);
+                RotateToDesiredMoveDirection(deltaTime);
+            }
+
             ApplyPlanarMovement(deltaTime);
         }
 
