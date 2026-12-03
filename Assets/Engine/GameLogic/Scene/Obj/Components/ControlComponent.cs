@@ -6,15 +6,17 @@ namespace GameLogic
     internal sealed class ControlComponent : ObjComponent
     {
         private ActionComponent actions;
+        private MovementComponent movement;
 
         protected override void OnInitialize()
         {
             actions = Owner.GetComponent<ActionComponent>();
+            movement = Owner.GetComponent<MovementComponent>();
         }
 
         public override void Update(float nowTime, float elapseSeconds)
         {
-            if (actions == null || !actions.IsReadyForInput)
+            if (movement == null || !movement.IsReadyForInput)
             {
                 return;
             }
@@ -23,10 +25,10 @@ namespace GameLogic
                 InputManager.GetAxis("Action", "Horizontal"),
                 InputManager.GetAxis("Action", "Vertical")
             );
-            actions.SetMoveInput(GetCameraRelativeMoveInput(moveInput));
+            movement.SetMoveInput(GetCameraRelativeMoveInput(moveInput));
             if (InputManager.GetButtonDown("Action", "LightAttack"))
             {
-                actions.RequestAction(RoleActionId.LightAttack);
+                actions?.RequestAction(RoleActionId.LightAttack);
             }
         }
 

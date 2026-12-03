@@ -385,6 +385,7 @@ namespace GameLogic
             {
                 FadeDuration = source.FadeDuration,
                 Restart = source.Restart,
+                WarpStride = source.WarpStride,
             };
         }
 

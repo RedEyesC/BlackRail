@@ -80,6 +80,7 @@ namespace GameFramework.Interface
             public override object Key => key ?? this;
             public LinearMixerChild[] Children => children;
             public bool ExtrapolateSpeed => extrapolateSpeed;
+            public bool WarpStride { get; set; }
 
             public float DefaultParameter
             {
@@ -89,7 +90,7 @@ namespace GameFramework.Interface
 
             internal override State CreateState(AnimPlayableComponent owner)
             {
-                return owner.CreateLinearMixerState(children, defaultParameter, extrapolateSpeed);
+                return owner.CreateLinearMixerState(children, defaultParameter, extrapolateSpeed, WarpStride);
             }
 
             internal override void Apply(State state)

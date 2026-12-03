@@ -185,7 +185,12 @@ namespace GameFramework.Interface
             return AddState(new State(this, clipPlayable, clip), layer);
         }
 
-        private LinearMixerState CreateLinearMixerState(LinearMixerChild[] children, float defaultParameter, bool extrapolateSpeed)
+        private LinearMixerState CreateLinearMixerState(
+            LinearMixerChild[] children,
+            float defaultParameter,
+            bool extrapolateSpeed,
+            bool warpStride
+        )
         {
             if (!CanCreateState())
             {
@@ -200,11 +205,26 @@ namespace GameFramework.Interface
 
             AnimationMixerPlayable childMixer = AnimationMixerPlayable.Create(graph, validChildren.Length);
             AnimationClipPlayable[] childPlayables = CreateChildPlayables(validChildren);
-            LinearMixerState state = new LinearMixerState(this, childMixer, validChildren, childPlayables, extrapolateSpeed);
+            AnimationScriptPlayable stridePlayable = default;
+            if (warpStride && animator.isHuman)
+            {
+                stridePlayable = AnimationScriptPlayable.Create(graph, new StrideWarpJob { Scale = 1f }, 1);
+                graph.Connect(childMixer, 0, stridePlayable, 0);
+                stridePlayable.SetInputWeight(0, 1f);
+            }
+
+            LinearMixerState state = new LinearMixerState(
+                this,
+                childMixer,
+                stridePlayable,
+                validChildren,
+                childPlayables,
+                extrapolateSpeed
+            );
 
             childMixer.Play();
             AddState(state, GetLayer(0));
-            state.ConnectChildren(graph, childMixer);
+            state.ConnectChildren(graph);
             state.Parameter = defaultParameter;
             return state;
         }

@@ -1,0 +1,26 @@
+{
+    "version": 1,
+    "duration": 2.6,
+    "clips": [
+        {
+            "type": "animation",
+            "start": 0.0,
+            "end": 2.6000001,
+            "data": {
+                "resource": "Anim/0/Branch_01",
+                "speed": 1.0,
+                "offset": 0.0
+            }
+        },
+        {
+            "type": "attack",
+            "start": 0.87,
+            "end": 1.87,
+            "data": {
+                "param0": 1000,
+                "param1": 0,
+                "param2": 0
+            }
+        }
+    ]
+}

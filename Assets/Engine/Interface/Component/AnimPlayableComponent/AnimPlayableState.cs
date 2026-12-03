@@ -148,6 +148,8 @@ namespace GameFramework.Interface
 
         public sealed class LinearMixerState : State
         {
+            private readonly AnimationMixerPlayable childMixer;
+            private readonly AnimationScriptPlayable stridePlayable;
             private readonly AnimationClipPlayable[] childPlayables;
             private readonly AnimationClip[] childClips;
             private readonly float[] thresholds;
@@ -157,13 +159,16 @@ namespace GameFramework.Interface
 
             internal LinearMixerState(
                 AnimPlayableComponent owner,
-                AnimationMixerPlayable playable,
+                AnimationMixerPlayable childMixer,
+                AnimationScriptPlayable stridePlayable,
                 LinearMixerChild[] children,
                 AnimationClipPlayable[] childPlayables,
                 bool extrapolateSpeed
             )
-                : base(owner, playable, children[0].clip)
+                : base(owner, stridePlayable.IsValid() ? (Playable)stridePlayable : childMixer, children[0].clip)
             {
+                this.childMixer = childMixer;
+                this.stridePlayable = stridePlayable;
                 this.childPlayables = childPlayables;
                 this.extrapolateSpeed = extrapolateSpeed;
                 childClips = new AnimationClip[children.Length];
@@ -194,6 +199,25 @@ namespace GameFramework.Interface
             }
 
             public int ChildCount => childClips.Length;
+
+            internal bool CanWarpStride => stridePlayable.IsValid();
+
+            internal AnimationClip GetChildClip(int index) => childClips[index];
+
+            internal void SetStrideWarp(float scale, Vector3 origin, Vector3 forward)
+            {
+                if (CanWarpStride)
+                {
+                    stridePlayable.SetJobData(
+                        new StrideWarpJob
+                        {
+                            Scale = scale,
+                            Origin = origin,
+                            Forward = forward,
+                        }
+                    );
+                }
+            }
 
             public override float AveragePlanarSpeed => GetAveragePlanarSpeed(parameter);
 
@@ -234,12 +258,12 @@ namespace GameFramework.Interface
                 return GetChildAveragePlanarSpeed(ChildCount - 1);
             }
 
-            internal void ConnectChildren(PlayableGraph graph, AnimationMixerPlayable mixer)
+            internal void ConnectChildren(PlayableGraph graph)
             {
                 for (int i = 0; i < childPlayables.Length; i++)
                 {
-                    graph.Connect(childPlayables[i], 0, mixer, i);
-                    mixer.SetInputWeight(i, 0f);
+                    graph.Connect(childPlayables[i], 0, childMixer, i);
+                    childMixer.SetInputWeight(i, 0f);
                 }
             }
 
@@ -251,6 +275,11 @@ namespace GameFramework.Interface
                     {
                         graph.DestroyPlayable(childPlayables[i]);
                     }
+                }
+
+                if (CanWarpStride)
+                {
+                    graph.DestroyPlayable(childMixer);
                 }
             }
 
@@ -303,10 +332,9 @@ namespace GameFramework.Interface
                     return;
                 }
 
-                AnimationMixerPlayable mixer = (AnimationMixerPlayable)playable;
                 if (ChildCount == 1 || parameter <= thresholds[0])
                 {
-                    SetOnlyChildWeight(mixer, 0);
+                    SetOnlyChildWeight(childMixer, 0);
                     return;
                 }
 
@@ -317,12 +345,12 @@ namespace GameFramework.Interface
                     if (parameter > previousThreshold && parameter <= nextThreshold)
                     {
                         float t = Mathf.InverseLerp(previousThreshold, nextThreshold, parameter);
-                        SetTwoChildWeights(mixer, i - 1, 1f - t, i, t);
+                        SetTwoChildWeights(childMixer, i - 1, 1f - t, i, t);
                         return;
                     }
                 }
 
-                SetOnlyChildWeight(mixer, ChildCount - 1);
+                SetOnlyChildWeight(childMixer, ChildCount - 1);
             }
 
             private void SetOnlyChildWeight(AnimationMixerPlayable mixer, int activeIndex)
