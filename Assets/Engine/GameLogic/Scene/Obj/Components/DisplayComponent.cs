@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using GameFramework.Asset;
 using GameFramework.Interface;
-using Unity.Jobs;
 using UnityEngine;
-using UnityEngine.Animations;
 
 namespace GameLogic
 {
+    public enum BodyType
+    {
+        Role,
+        Monster,
+    }
+
     internal enum AnimationResourceStatus
     {
         Invalid,
@@ -26,79 +30,114 @@ namespace GameLogic
         Played,
     }
 
-    internal class ModelObj
+    internal sealed class DisplayComponent : ObjComponent
     {
-        private BodyType _bodyType;
-        private ModelType _modelType;
+        private readonly BodyType _bodyType;
+        private GameObject _rootObj;
         private int _modelID;
 
-        private Action<ModelObj> _loadCallBack;
         private readonly Dictionary<string, AssetRequest> _reqAnimDict = new Dictionary<string, AssetRequest>();
         private AssetRequest _req;
         private GameObject _obj;
 
-        private Animator _animator;
         private AnimPlayableComponent _animationPlayer;
 
-        public ModelType modelType => _modelType;
-        public Animator animator => _animator;
+        public Transform Root => _rootObj != null ? _rootObj.transform : null;
+        public bool IsModelLoaded => _obj != null;
+        public event Action ModelChanged;
 
-        public ModelObj(BodyType bodyType, ModelType modelType)
+        public DisplayComponent(BodyType bodyType)
         {
             _bodyType = bodyType;
-            _modelType = modelType;
         }
 
-        private void OnLoadResFinish(Request req)
+        protected override void OnInitialize()
         {
-            AssetRequest assetRequest = req as AssetRequest;
-            if (req.isDone)
-            {
-                GameObject Obj = AssetManager.GetAssetObjWithType<GameObject>(assetRequest.bundleName, assetRequest.assetName);
-                _obj = GameObject.Instantiate<GameObject>(Obj);
-            }
+            _rootObj = new GameObject();
+            CameraCtrl.AddToObjRoot(_rootObj.transform);
+        }
 
-            if (_loadCallBack != null)
+        public override void BeforeUpdate()
+        {
+            if (_rootObj != null && TryFinishLoading(_rootObj.transform))
             {
-                _loadCallBack(this);
+                ModelChanged?.Invoke();
             }
         }
 
-        public void ChangeModel(int id, Action<ModelObj> cb = null)
+        private bool TryFinishLoading(Transform parent)
         {
-            if (_modelID == id)
+            AssetRequest request = _req;
+            if (request == null || !request.isDone || _obj != null)
+            {
+                return false;
+            }
+
+            if (request.result != Request.Result.Success || !(request.asset is GameObject prefab) || prefab == null)
+            {
+                ReleaseModel();
+                Debug.LogError($"Unable to load model '{request.bundleName}/{request.assetName}': {request.error}");
+                return false;
+            }
+
+            GameObject instance = GameObject.Instantiate(prefab);
+            if (!ReferenceEquals(_req, request))
+            {
+                CameraCtrl.DestroyLayout(instance);
+                return false;
+            }
+
+            _obj = instance;
+            parent.AddChild(_obj.transform);
+            return ReferenceEquals(_req, request) && _obj != null;
+        }
+
+        public void SetModelID(int id)
+        {
+            if (_rootObj == null || (_modelID == id && (_req != null || id == 0)))
             {
                 return;
             }
 
+            ReleaseModel();
             _modelID = id;
+            _req = AssetManager.LoadAssetAsync(GetModelPath(), id.ToString());
+            ModelChanged?.Invoke();
+        }
+
+        public override void Dispose()
+        {
+            GameObject root = _rootObj;
+            _rootObj = null;
+            ModelChanged = null;
+            ReleaseModel();
+            if (root != null)
+            {
+                CameraCtrl.DestroyLayout(root);
+            }
+        }
+
+        private void ReleaseModel()
+        {
+            ReleaseAnimationRequests();
+            if (_req != null)
+            {
+                AssetManager.UnLoadAssetAsync(_req);
+                _req = null;
+            }
 
             if (_obj != null)
             {
-                ReleaseAnimationRequests();
-                AssetManager.UnLoadAssetAsync(_req);
                 CameraCtrl.DestroyLayout(_obj);
                 _obj = null;
-                _animator = null;
-                _animationPlayer = null;
             }
 
-            string modelPath = GetModelPath(_bodyType, _modelType, _modelID);
-            string modelName = GetModelName(_modelID);
-
-            _loadCallBack = cb;
-
-            _req = AssetManager.LoadAssetAsync(modelPath, modelName, OnLoadResFinish);
-        }
-
-        public void SetParent(Transform parent)
-        {
-            parent.AddChild(this._obj.transform);
+            _animationPlayer = null;
         }
 
         public AnimationResourceStatus RequestAnimation(string clipName)
         {
-            if (string.IsNullOrEmpty(clipName))
+            if (_req == null || string.IsNullOrEmpty(clipName))
             {
                 return AnimationResourceStatus.Invalid;
             }
@@ -108,7 +147,7 @@ namespace GameLogic
                 return GetAnimationResourceStatus(request);
             }
 
-            string clipPath = GetAnimPath(_bodyType, _modelType, _modelID, clipName);
+            string clipPath = _bodyType == BodyType.Role ? "Anim/0" : GetModelPath();
             request = AssetManager.LoadAssetAsync(clipPath, clipName);
             _reqAnimDict[clipName] = request;
             return GetAnimationResourceStatus(request);
@@ -116,7 +155,7 @@ namespace GameLogic
 
         public AnimationResourceStatus RequestAnimation(AnimPlayableComponent.LinearMixerTransition transition)
         {
-            if (!CanPlayLinearMixerTransition(transition))
+            if (_req == null || !CanPlayLinearMixerTransition(transition))
             {
                 return AnimationResourceStatus.Invalid;
             }
@@ -147,6 +186,11 @@ namespace GameLogic
         public AnimationPlayResult TryPlayAnimation(string clipName, out AnimPlayableComponent.State state)
         {
             return TryPlayAnimation(clipName, 0f, out state);
+        }
+
+        public AnimPlayableComponent.State PlayActionAnimation(AnimationClip clip, float fadeDuration)
+        {
+            return GetAnimationPlayer()?.Play(0, clip, fadeDuration);
         }
 
         public AnimationPlayResult TryPlayAnimation(string clipName, float fadeDuration, out AnimPlayableComponent.State state)
@@ -308,7 +352,7 @@ namespace GameLogic
             return _animationPlayer;
         }
 
-        public void Update(float nowTime, float elapseSeconds)
+        public override void Update(float nowTime, float elapseSeconds)
         {
             if (_obj == null || elapseSeconds <= 0f)
             {
@@ -357,55 +401,14 @@ namespace GameLogic
             _reqAnimDict.Clear();
         }
 
-        public void AddJobDependency(JobHandle jobHandle)
+        private string GetModelPath()
         {
-            if (_obj != null)
+            return _bodyType switch
             {
-                _obj.GetComponent<Animator>().AddJobDependency(jobHandle);
-            }
-        }
-
-        public bool IsLoade()
-        {
-            return _obj != null;
-        }
-
-        public static string GetModelPath(BodyType bodyType, ModelType modelType, int id)
-        {
-            string path = "";
-            switch (bodyType)
-            {
-                case BodyType.Role:
-                    path = string.Format("Model/Role/{0}", id);
-                    break;
-                case BodyType.Monster:
-                    path = string.Format("Model/Monster/{0}", id);
-                    break;
-            }
-
-            return path;
-        }
-
-        public static string GetModelName(int id)
-        {
-            return string.Format("{0}", id);
-        }
-
-        public static string GetAnimPath(BodyType bodyType, ModelType modelType, int id, string clipName)
-        {
-            string path = "";
-            switch (bodyType)
-            {
-                case BodyType.Role:
-                    path = string.Format("Anim/0", clipName);
-                    ;
-                    break;
-                case BodyType.Monster:
-                    path = string.Format("Model/Monster/{0}", id);
-                    break;
-            }
-
-            return path;
+                BodyType.Role => $"Model/Role/{_modelID}",
+                BodyType.Monster => $"Model/Monster/{_modelID}",
+                _ => string.Empty,
+            };
         }
     }
 }

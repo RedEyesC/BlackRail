@@ -1,4 +1,4 @@
-﻿using System;
+﻿using LitJson;
 using TrackEditor;
 using UnityEngine;
 
@@ -21,6 +21,14 @@ namespace GameFramework.Action
         public ActionEventClip()
         {
             Type = ClipType.Signal;
+        }
+
+        protected virtual string RuntimeEventType => $"event_{EventType}";
+
+        public virtual ActionTimelineData.Event ExportEvent()
+        {
+            var data = new JsonData { ["param0"] = EventParam0, ["param1"] = EventParam1, ["param2"] = EventParam2 };
+            return new ActionTimelineData.Event(StartTime, EndTime, RuntimeEventType, data);
         }
 
         public int GetParameter(int index)
@@ -71,6 +79,8 @@ namespace GameFramework.Action
             EventType = 1;
             Type = ClipType.Range;
         }
+
+        protected override string RuntimeEventType => "attack";
     }
 
     [Name("动画片段")]

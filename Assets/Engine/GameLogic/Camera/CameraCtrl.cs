@@ -13,23 +13,7 @@ namespace GameLogic
         private static Camera _camera = null;
         public static Vector2 resolutionSize = new Vector2(1280.0f, 720.0f);
 
-        public static float _distance = 10.0f;
-        public static float _minDist = 2;
-        public static float _maxDist = 50;
-        public static Vector3 _distOffset = new Vector3(0, 0.5f, 0);
-        public static Vector3 _rotation = new Vector3(0, 0, 0);
-
-        public float _minRotX = -7;
-        public float _maxRotX = 70;
-
-        private static Transform _target = null;
-
-        private static Vector3 _tmpVector = new Vector3();
-
-        public Vector3 _colliderOffset = new Vector3(0, 0.5f, 0);
-        public float _sphereCastRadius = 0.2f;
-        public float _colliderPointOffset = 0.12f;
-        private float _colliderDistt = 0f;
+        private static CameraFollowComponent activeFollow;
 
         private static Transform _appRoot;
 
@@ -54,56 +38,10 @@ namespace GameLogic
 
         public override void Update(float nowTime, float elapseSeconds)
         {
-            if (_target == null)
-                return;
-
-            Quaternion q = Quaternion.Euler(_rotation);
-            //四元数乘以一个3维的向量，表示向量按四元数方向进行旋转
-            Vector3 deltaPos = q * Vector3.forward * _distance;
-            var targetPos = _target.position;
-
-            var newPos = targetPos - deltaPos;
-
-            //float dist = 0;
-            //if (_ColliderCheckEnable)
-            //{
-            //    Vector3 targetToCamera = newPos - targetPos;
-            //    //射线检查返回ture说明，相机与目标之间存在其他物体遮挡
-            //    if (Physics.SphereCast(targetPos,
-            //        _sphereCastRadius,
-            //        targetToCamera,
-            //        out _HitResult,
-            //        targetToCamera.magnitude)
-            //    )
-            //    {
-            //        dist = _HitResult.distance - _colliderPointOffset;
-            //        newPos = targetPos + targetToCamera.normalized * dist;
-            //    }
-            //}
-
-            //if (dist == 0)
-            //{
-            //    // 从被其他物体遮挡到无其他物体遮挡，做一个缓动
-            //    if (_colliderDistt != 0)
-            //    {
-            //        _colliderDistt = Mathf.MoveTowards(_colliderDistt, _distance, _colliderFadeOutSpeed);
-            //        deltaPos = q * Vector3.forward * _colliderDistt;
-            //        newPos = targetPos - deltaPos;
-            //        if (_colliderDistt == _distance)
-            //            _colliderDistt = 0;
-            //    }
-            //}
-            //else
-            //{
-            //    _colliderDistt = dist;
-            //}
-
-            _camera.transform.position = newPos;
-
-            //根据与遮挡物体的距离进行偏移
-            float t = (_maxDist - _colliderDistt) / (_maxDist - _minDist);
-            _tmpVector = Vector3.Lerp(Vector3.zero, _distOffset, t);
-            _camera.transform.LookAt(targetPos + _tmpVector);
+            if (_camera != null)
+            {
+                activeFollow?.UpdateCamera(_camera);
+            }
         }
 
         private Camera CreateSceneCamera(GameObject obj)
@@ -147,15 +85,18 @@ namespace GameLogic
             UnityEngine.GameObject.Destroy(go);
         }
 
-        public static void SetTarget(Transform tran, float dist, float fov, float rx, float ry, float rz)
+        public static void SetFollow(CameraFollowComponent follow, float fieldOfView)
         {
-            _tmpVector.Set(rx, ry, rz);
+            activeFollow = follow;
+            SetSceneCameraFov(fieldOfView);
+        }
 
-            _target = tran;
-            _distance = dist;
-            _rotation = _tmpVector;
-
-            SetSceneCameraFov(fov);
+        public static void ClearFollow(CameraFollowComponent follow)
+        {
+            if (ReferenceEquals(activeFollow, follow))
+            {
+                activeFollow = null;
+            }
         }
 
         public static void SetSceneCameraFov(float fov)

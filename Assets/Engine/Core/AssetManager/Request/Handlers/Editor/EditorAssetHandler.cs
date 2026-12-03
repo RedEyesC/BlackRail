@@ -28,7 +28,7 @@ namespace GameFramework.Asset
             }
             else
             {
-                request.asset = loadAssetObjs[0];
+                request.asset = loadAssetObjs.Length > 0 ? loadAssetObjs[0] : null;
                 if (request.asset == null)
                 {
                     request.SetResult(Request.Result.Failed, "asset == null");
@@ -76,6 +76,11 @@ namespace GameFramework.Asset
         {
             List<string> fileList = new List<string>();
             DirectoryInfo dirInfo = new DirectoryInfo(bundleName);
+            if (!dirInfo.Exists)
+            {
+                return fileList;
+            }
+
             foreach (var item in dirInfo.GetFiles())
             {
                 if (item.Extension == ".meta")

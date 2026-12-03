@@ -52,7 +52,7 @@ namespace GameLogic
         {
             mainRole = new Role();
 
-            mainRole.SetModelID(ModelType.Body, 1000);
+            mainRole.GetComponent<DisplayComponent>().SetModelID(1000);
 
             AddObj(mainRole);
 
@@ -79,14 +79,6 @@ namespace GameLogic
         public static Role GetMainRole()
         {
             return mainRole;
-        }
-
-        public override void EarlyUpdate()
-        {
-            foreach (var obj in _objList)
-            {
-                obj.EarlyUpdate();
-            }
         }
 
         public override void Update(float nowTime, float elapseSeconds)

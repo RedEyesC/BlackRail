@@ -18,10 +18,7 @@ namespace GameLogic
                 {
                     obj.Destroy();
                 },
-                (Monster obj) =>
-                {
-                    obj.Rest();
-                }
+                _ => { }
             );
         }
     }

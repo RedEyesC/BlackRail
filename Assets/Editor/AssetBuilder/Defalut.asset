@@ -28,6 +28,12 @@ MonoBehaviour:
     - CollectPath: Assets/Resource/Model/Weapon
       PackRuleName: 1
       FilterRuleName: 0
+    - CollectPath: Assets/Resource/Action
+      PackRuleName: 2
+      FilterRuleName: 3
+    - CollectPath: Assets/Resource/Anim
+      PackRuleName: 2
+      FilterRuleName: 4
     - CollectPath: Assets/Resource/Map
       PackRuleName: 1
       FilterRuleName: 0

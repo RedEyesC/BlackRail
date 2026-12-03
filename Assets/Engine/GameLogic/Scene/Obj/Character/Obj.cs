@@ -1,121 +1,92 @@
 using System;
-using GameFramework.Interface;
-using UnityEngine;
+using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace GameLogic
 {
     internal class Obj
     {
-        protected DrawObj _drawObj;
+        private readonly List<ObjComponent> components = new List<ObjComponent>();
+        private bool destroyed;
 
-        protected Vector2 _dir = new Vector2();
-        protected Vector3 _pos = new Vector3();
-
-        public float speed = 0f;
-
-        public UnityEngine.Transform root
+        public Obj()
         {
-            get { return _drawObj.root; }
-        }
-
-        public Obj(BodyType bodyType)
-        {
-            Init(bodyType);
-        }
-
-        public virtual void Init(BodyType bodyType)
-        {
-            _drawObj = new DrawObj(bodyType);
-        }
-
-        public virtual void Rest() { }
-
-        public virtual void EarlyUpdate() { }
-
-        public virtual void Update(float nowTime, float elapseSeconds)
-        {
-            _drawObj.Update(nowTime, elapseSeconds);
-        }
-
-        public void SetModelID(ModelType modelType, int id)
-        {
-            _drawObj.SetModelID(modelType, id);
-        }
-
-        public void GetModelByType(ModelType modelType)
-        {
-            _drawObj.GetModelByType(modelType);
-        }
-
-        public void SetModelChangeCallback(Action<ModelObj> callback)
-        {
-            _drawObj.SetModelChangeCallback(callback);
-        }
-
-        public AnimationResourceStatus RequestAnimation(string name)
-        {
-            return RequestAnimation(ModelType.Body, name);
-        }
-
-        public AnimationResourceStatus RequestAnimation(ModelType modelType, string name)
-        {
-            return _drawObj.RequestAnimation(modelType, name);
-        }
-
-        public AnimationResourceStatus RequestAnimation(AnimPlayableComponent.LinearMixerTransition transition)
-        {
-            return _drawObj.RequestAnimation(transition);
-        }
-
-        public AnimationPlayResult TryPlayAnimation(string name, out AnimPlayableComponent.State state)
-        {
-            return TryPlayAnimation(ModelType.Body, name, out state);
-        }
-
-        public AnimationPlayResult TryPlayAnimation(
-            ModelType modelType,
-            string name,
-            out AnimPlayableComponent.State state
-        )
-        {
-            return _drawObj.TryPlayAnimation(modelType, name, out state);
-        }
-
-        public AnimationPlayResult TryPlayAnimation(
-            AnimPlayableComponent.LinearMixerTransition transition,
-            out AnimPlayableComponent.State state
-        )
-        {
-            return _drawObj.TryPlayAnimation(transition, out state);
-        }
-
-        public bool IsLoade()
-        {
-            return _drawObj.IsLoade();
-        }
-
-        public virtual void Destroy()
-        {
-            if (_drawObj != null)
+            Init();
+            // Components can look up their dependencies during initialization.
+            foreach (ObjComponent component in components)
             {
-                _drawObj.Rest();
-                _drawObj = null;
+                component.Init(this);
             }
         }
 
-        public void SetPosition(float x, float y, float z)
+        // Register components here before their initialization callbacks run.
+        protected virtual void Init() { }
+
+        protected void AddComponent(ObjComponent component)
         {
-            _pos.Set(x, y, z);
-            _drawObj.root.position = _pos;
+            if (destroyed)
+            {
+                throw new ObjectDisposedException(GetType().Name);
+            }
+
+            components.Add(component);
         }
 
-        public void SetDir(float x, float y)
+        public T GetComponent<T>() where T : ObjComponent
         {
-            if (x != 0 || y != 0)
+            if (destroyed)
             {
-                _dir.Set(x, y);
-                _dir.Normalize();
-                _drawObj.root.SetLookDir(_dir.x, 0, _dir.y);
+                return null;
+            }
+
+            foreach (ObjComponent component in components)
+            {
+                if (component is T match)
+                {
+                    return match;
+                }
+            }
+
+            return null;
+        }
+
+        public void Update(float nowTime, float elapseSeconds)
+        {
+            for (int i = 0; i < components.Count && !destroyed; i++)
+            {
+                components[i].BeforeUpdate();
+            }
+
+            for (int i = 0; i < components.Count && !destroyed; i++)
+            {
+                components[i].Update(nowTime, elapseSeconds);
+            }
+        }
+
+        public void Destroy()
+        {
+            if (destroyed)
+            {
+                return;
+            }
+
+            destroyed = true;
+            Exception firstError = null;
+            foreach (ObjComponent component in components)
+            {
+                try
+                {
+                    component.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    firstError ??= exception;
+                }
+            }
+
+            if (firstError != null)
+            {
+                ExceptionDispatchInfo.Capture(firstError).Throw();
             }
         }
     }

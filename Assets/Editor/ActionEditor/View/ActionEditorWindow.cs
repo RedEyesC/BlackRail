@@ -16,6 +16,17 @@ namespace GameEditor.ActionEditor
 
         protected override GameObject FindPreviewTarget() => GameObject.Find("Player");
 
+        protected override void SaveCurrentAsset()
+        {
+            string path = ActionTimelineExporter.GetExportPath(AssetDatabase.GetAssetPath(assetSource));
+            string json = path != null ? ActionTimelineExporter.Serialize((ActionAsset)asset) : null;
+            base.SaveCurrentAsset();
+            if (path != null)
+            {
+                ActionTimelineExporter.Save(path, json);
+            }
+        }
+
         protected override string CreateWindowTitle()
         {
             return "Action Editor";

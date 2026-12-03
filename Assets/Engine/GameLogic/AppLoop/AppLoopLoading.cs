@@ -36,7 +36,7 @@ namespace GameLogic
                     break;
                 case 3:
                     Role role = SceneCtrl.GetMainRole();
-                    if (role.IsLoade())
+                    if (role.GetComponent<DisplayComponent>()?.IsModelLoaded == true)
                     {
                         _state = 4;
                     }

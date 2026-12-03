@@ -16,8 +16,10 @@ namespace GameLogic
             get { return _monsterId; }
         }
 
-        public Monster()
-            : base(BodyType.Monster) { }
+        protected override void Init()
+        {
+            AddComponent(new DisplayComponent(BodyType.Monster));
+        }
 
         public void InitModel(int monsterId) { }
     }

@@ -109,6 +109,8 @@ namespace GameEditor.AssetBuidler
         All,
         Prefab,
         Scene,
+        TextAsset,
+        AnimationClip,
     };
 
     public delegate string PackRuleResult(string assetPath, string collectPath, string groupName);
